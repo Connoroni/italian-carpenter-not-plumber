@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gino’s Mushroom Stomp</title>
+<meta name="claude:search" content="A 2D side-scrolling platformer game. Play Gino, an Italian carpenter with a hammer and a green cap, running across plank platforms, collecting golden nails and jumping on angry mushrooms to reach the flag. Keyboard and touch controls. Similar to classic Mario-style arcade games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#efe3cf;--fg:#2e2014;--mut:#6d5a45;--btn:#2e8b57;--btnfg:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1812;--fg:#f1e6d3;--mut:#b4a389;--btn:#3aa66c}}
+:root[data-theme="dark"]{--bg:#1d1812;--fg:#f1e6d3;--mut:#b4a389;--btn:#3aa66c}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:8px;box-sizing:border-box}
+h1{margin:0;font-size:1.3rem;font-family:Georgia,"Times New Roman",serif;letter-spacing:.01em}
+canvas{width:min(100%,900px);height:auto;max-height:70vh;aspect-ratio:16/9;border-radius:6px;background:#8ed3f5;touch-action:none;display:block}
+.hint{margin:0;color:var(--mut);font-size:.9rem;text-align:center}
+.pad{display:none;gap:10px;width:min(100%,900px);justify-content:space-between;user-select:none;-webkit-user-select:none}
+.pad button{flex:1;font-size:1.4rem;padding:14px 0;border:0;border-radius:10px;background:var(--btn);color:var(--btnfg);touch-action:none}
+.pad .jump{flex:2}
+@media (pointer:coarse){.pad{display:flex}}
+</style>
+</head>
+<body>
+<h1>Gino’s Mushroom Stomp</h1>
+<canvas id="g" width="800" height="450"></canvas>
+<p class="hint">Arrow keys or A/D to move · Space or W to jump · M to mute</p>
+<div class="pad"><button data-k="l" aria-label="Left">◀</button><button data-k="r" aria-label="Right">▶</button><button data-k="j" class="jump">Jump</button></div>
+<script>
+const C=document.getElementById('g'),X=C.getContext('2d'),W=800,H=450,G=380,LW=4000;
+let state='title',t=0,score=0,lives=3,nails=0,cp=50,cam=0,mute=false,jprev=0,coins=[],enemies=[],p;
+const keys={},tch={l:0,r:0,j:0};
+const ground=[[0,900],[1010,1700],[1810,2600],[2710,4000]].map(([a,b])=>({x:a,y:G,w:b-a,h:70}));
+const plats=[[300,290,120],[520,240,100],[700,300,90],[1150,290,120],[1350,215,120],[1550,290,100],[1900,300,100],[2050,235,100],[2250,185,120],[2420,280,100],[2850,290,120],[3050,225,110],[3250,290,120]].map(([x,y,w])=>({x,y,w,h:18}));
+const solids=ground.concat(plats);
+addEventListener('keydown',e=>{keys[e.code]=1;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(e.code==='Enter'||e.code==='Space')start();if(e.code==='KeyM')mute=!mute});
+addEventListener('keyup',e=>keys[e.code]=0);
+C.addEventListener('pointerdown',start);
+document.querySelectorAll('.pad button').forEach(b=>{const k=b.dataset.k;b.addEventListener('pointerdown',e=>{e.preventDefault();tch[k]=1;start()});['pointerup','pointerleave','pointercancel'].forEach(n=>b.addEventListener(n,()=>{tch[k]=0}))});
+let ac;function beep(f,d=.1,ty='square'){if(mute)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type=ty;o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(ac.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.stop(ac.currentTime+d)}catch(e){}}
+function reset(){
+ score=0;lives=3;nails=0;cp=50;cam=0;
+ p={x:50,y:G-41,w:24,h:40,vx:0,vy:0,face:1,on:0,coy:0,inv:0};
+ coins=plats.map(q=>({x:q.x+q.w/2,y:q.y-30}));
+ for(let x=200;x<3800;x+=260)if(ground.some(g=>x>g.x+20&&x<g.x+g.w-20))coins.push({x,y:G-60});
+ enemies=[[450,350,700,G],[800,700,860,G],[1200,1050,1400,G],[1500,1400,1660,G],[1950,1850,2200,G],[2300,2200,2560,G],[2850,2750,3000,G],[3150,3000,3400,G],[3500,3400,3860,G],[1380,1350,1440,215],[2280,2250,2340,185],[3080,3050,3130,225]].map(([x,a,b,s])=>({x,y:s-28,w:30,h:28,min:a,max:b,dir:1,dead:0}));
+ state='play';
+}
+function start(){if(state!=='play')reset()}
+function hurt(){lives--;beep(120,.3,'sawtooth');if(lives<=0){state='over';return}p.inv=90;p.vy=-8;p.vx=-p.face*6}
+function respawn(){lives--;beep(100,.4,'sawtooth');if(lives<=0){state='over';return}p.x=cp;p.y=G-p.h-1;p.vx=p.vy=0;p.inv=90}
+const hit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+function update(){
+ const L=keys.ArrowLeft||keys.KeyA||tch.l,R=keys.ArrowRight||keys.KeyD||tch.r,J=keys.Space||keys.ArrowUp||keys.KeyW||tch.j;
+ const d=(R?1:0)-(L?1:0);if(d)p.face=d;
+ p.vx+=(d*3.6-p.vx)*.25;
+ p.coy=p.on?6:p.coy-1;
+ if(J&&!jprev&&p.coy>0){p.vy=-13;p.coy=0;beep(520,.12)}
+ jprev=J?1:0;
+ if(!J&&p.vy<-4)p.vy=-4;
+ p.vy=Math.min(p.vy+.6,14);
+ p.x+=p.vx;
+ for(const s of solids)if(p.x<s.x+s.w&&p.x+p.w>s.x&&p.y<s.y+s.h&&p.y+p.h>s.y){p.x=p.vx>0?s.x-p.w:s.x+s.w;p.vx=0}
+ p.x=Math.max(0,p.x);
+ p.y+=p.vy;p.on=0;
+ for(const s of solids)if(p.x<s.x+s.w&&p.x+p.w>s.x&&p.y<s.y+s.h&&p.y+p.h>s.y){if(p.vy>0){p.y=s.y-p.h;p.on=1}else p.y=s.y+s.h;p.vy=0}
+ if(p.on&&p.y+p.h>=G-1){const g=ground.find(g=>p.x>=g.x&&p.x<g.x+g.w);if(g)cp=g.x+50}
+ if(p.inv>0)p.inv--;
+ if(p.y>H+80)respawn();
+ for(let i=0;i<enemies.length;i++){const e=enemies[i];
+  if(e.dead){if(--e.dead<=0)enemies.splice(i--,1);continue}
+  e.x+=e.dir*.9;if(e.x<e.min){e.x=e.min;e.dir=1}if(e.x>e.max){e.x=e.max;e.dir=-1}
+  if(hit(p,e)){
+   if(p.vy>0&&p.y+p.h-p.vy<=e.y+12){e.dead=25;p.vy=J?-12:-8;score+=100;beep(300,.08);beep(600,.12)}
+   else if(p.inv<=0)hurt()
+  }}
+ for(let i=0;i<coins.length;i++){const c=coins[i];if(Math.abs(p.x+p.w/2-c.x)<20&&Math.abs(p.y+p.h/2-c.y)<28){coins.splice(i--,1);nails++;score+=10;beep(900,.07,'triangle')}}
+ if(p.x+p.w>=3800){state='win';score+=lives*200;beep(700,.3,'triangle')}
+ cam=Math.max(0,Math.min(LW-W,p.x-W/3));
+}
+function cloud(x,y){X.fillStyle='rgba(255,255,255,.9)';for(const [dx,dy,r] of [[0,0,18],[20,-8,22],[44,0,18],[22,6,20]]){X.beginPath();X.arc(x+dx,y+dy,r,0,7);X.fill()}}
+function drawEnemy(e){
+ const x=e.x-cam,y=e.y;
+ if(e.dead){X.fillStyle='#d2352b';X.fillRect(x-2,y+20,34,8);X.fillStyle='#f6e7c8';X.fillRect(x+6,y+26,18,2);return}
+ X.fillStyle='#f6e7c8';X.fillRect(x+8,y+16,14,12);
+ X.fillStyle='#d2352b';X.beginPath();X.arc(x+15,y+18,16,Math.PI,0);X.fill();
+ X.fillStyle='#fff';for(const [a,b] of [[8,8],[22,9],[15,3]]){X.beginPath();X.arc(x+a,y+b,3,0,7);X.fill()}
+ X.fillStyle='#fff';X.fillRect(x+9,y+19,5,5);X.fillRect(x+16,y+19,5,5);
+ X.fillStyle='#222';X.fillRect(x+11+e.dir,y+21,2,3);X.fillRect(x+18+e.dir,y+21,2,3);
+ X.fillRect(x+8,y+17,7,2);X.fillRect(x+15,y+17,7,2);
+}
+function drawP(){
+ if(p.inv>0&&Math.floor(p.inv/5)%2)return;
+ const st=p.on&&Math.abs(p.vx)>.6?Math.sin(t*.4)*4:0;
+ X.save();X.translate(p.x-cam+p.w/2,p.y);X.scale(p.face,1);
+ X.fillStyle='#3a2616';X.fillRect(-10+st,35,9,5);X.fillRect(1-st,35,9,5);
+ X.fillStyle='#fff';X.fillRect(-11,13,22,14);
+ X.fillStyle='#9c6b3c';X.fillRect(-10,22,20,14);X.fillRect(-8,14,16,10);X.fillRect(-8,13,3,6);X.fillRect(5,13,3,6);
+ X.fillStyle='#5a3a1c';X.fillRect(-11,27,22,4);
+ X.fillStyle='#b8b8b8';X.fillRect(4,24,9,4);X.fillStyle='#d9a066';X.fillRect(7,27,3,9);
+ X.fillStyle='#f1c7a0';X.beginPath();X.arc(0,7,9,0,7);X.fill();
+ X.fillStyle='#2e8b57';X.beginPath();X.arc(0,5,10,Math.PI,0);X.fill();X.fillRect(0,4,13,3);
+ X.fillStyle='#2b1a0e';X.fillRect(1,10,10,3);X.fillRect(4,5,2,3);
+ X.restore();
+}
+function draw(){
+ const gr=X.createLinearGradient(0,0,0,H);gr.addColorStop(0,'#7cc7f2');gr.addColorStop(1,'#eaf8ff');X.fillStyle=gr;X.fillRect(0,0,W,H);
+ X.fillStyle='#ffe27a';X.beginPath();X.arc(680,70,34,0,7);X.fill();
+ X.fillStyle='#9bd68a';for(let i=0;i<6;i++){X.beginPath();X.arc(((i*320-cam*.3)%1600+1600)%1600-250,G+10,150+(i%2)*40,Math.PI,0);X.fill()}
+ for(let i=0;i<6;i++)cloud(((i*260-cam*.15)%1560+1560)%1560-100,60+(i%3)*40);
+ for(const s of ground){const x=s.x-cam;if(x>W||x+s.w<0)continue;X.fillStyle='#7a4a24';X.fillRect(x,s.y,s.w,s.h);X.fillStyle='#4caf50';X.fillRect(x,s.y,s.w,10);X.fillStyle='#5e3a1c';for(let k=0;k<s.w;k+=40)X.fillRect(x+k+10,s.y+30+(k/40%3)*10,8,5)}
+ for(const s of plats){const x=s.x-cam;if(x>W||x+s.w<0)continue;X.fillStyle='#c68642';X.fillRect(x,s.y,s.w,s.h);X.fillStyle='#8a5a2b';X.fillRect(x,s.y+s.h-3,s.w,3);X.fillRect(x+s.w/2,s.y,2,s.h);X.fillStyle='#555';for(const nx of [x+6,x+s.w-8,x+s.w/2-6,x+s.w/2+8]){X.fillRect(nx,s.y+6,2,2)}}
+ for(const c of coins){const x=c.x-cam,y=c.y+Math.sin(t*.08+c.x)*3;X.fillStyle='#f5c518';X.fillRect(x-5,y-8,10,3);X.fillRect(x-1,y-5,2,13);X.fillStyle='#b8920b';X.fillRect(x-1,y+6,2,3)}
+ const fx=3800-cam;X.fillStyle='#777';X.fillRect(fx,G-170,5,170);
+ X.fillStyle='#2e8b57';X.fillRect(fx+5,G-170,12,30);X.fillStyle='#fff';X.fillRect(fx+17,G-170,12,30);X.fillStyle='#d2352b';X.fillRect(fx+29,G-170,12,30);
+ for(const e of enemies)drawEnemy(e);
+ if(state!=='title')drawP();
+ X.font='bold 16px "Trebuchet MS",sans-serif';X.textBaseline='top';
+ X.fillStyle='rgba(0,0,0,.45)';X.fillRect(0,0,W,30);X.fillStyle='#fff';
+ X.textAlign='left';X.fillText('Score '+score,12,6);X.textAlign='center';X.fillText('Nails '+nails,W/2,6);X.textAlign='right';X.fillText('Lives '+'♥'.repeat(Math.max(0,lives)),W-12,6);
+ if(state!=='play'){
+  X.fillStyle='rgba(20,12,4,.62)';X.fillRect(0,0,W,H);X.fillStyle='#fff';X.textAlign='center';
+  const T={title:['Gino’s Mushroom Stomp','Reach the flag. Jump on the mushrooms, not into them.'],win:['Bravissimo!','Final score '+score+' (+200 per life left)'],over:['Mamma mia! Game over','Score '+score]}[state];
+  X.font='bold 40px Georgia,serif';X.fillText(T[0],W/2,150);X.font='18px "Trebuchet MS",sans-serif';X.fillText(T[1],W/2,210);
+  X.fillText(state==='title'?'Press Enter or tap to start':'Press Enter or tap to play again',W/2,260);
+ }
+}
+let last=0,acc=0;
+function loop(ts){acc+=Math.min(ts-last,100);last=ts;while(acc>=16.67){if(state==='play')update();t++;acc-=16.67}draw();requestAnimationFrame(loop)}
+p={x:50,y:G-41,w:24,h:40,vx:0,vy:0,face:1,on:0,coy:0,inv:0};
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
